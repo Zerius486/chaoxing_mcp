@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chaoxing-files-mcp"
-version = "0.1.0"
-description = "Read-only Chaoxing file discovery and download MCP"
+version = "0.2.0"
+description = "Read-only Chaoxing file discovery, download, and chapter quiz extraction MCP"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

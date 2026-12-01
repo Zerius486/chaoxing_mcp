@@ -27,6 +27,9 @@ def test_stdio_tools_and_health():
                         "download_files",
                         "list_course_materials",
                         "find_course_materials",
+                        "list_course_chapters",
+                        "get_chapter_quizzes",
+                        "get_course_quizzes",
                     }
                     health = await session.call_tool("health_check", {})
                     assert not health.isError

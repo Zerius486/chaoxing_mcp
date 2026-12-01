@@ -27,7 +27,10 @@ def make_client(tmp_path):
     def factory(handler, limit=1024):
         client = ChaoxingClient(
             Settings(
-                cookie_file=cookie_file, download_dir=tmp_path / "out", max_bytes=limit
+                cookie_file=cookie_file,
+                download_dir=tmp_path / "out",
+                max_bytes=limit,
+                request_delay_ms=0,
             ),
             httpx.MockTransport(handler),
         )

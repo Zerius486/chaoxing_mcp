@@ -24,6 +24,9 @@ class Settings:
             int(os.environ.get("CHAOXING_MAX_FILE_MB", "512")) * 1024 * 1024
         )
     )
+    request_delay_ms: int = field(
+        default_factory=lambda: int(os.environ.get("CHAOXING_REQUEST_DELAY_MS", "250"))
+    )
     allowed_domains: tuple[str, ...] = field(
         default_factory=lambda: (
             "chaoxing.com",
@@ -42,3 +45,5 @@ class Settings:
     def __post_init__(self):
         if self.max_bytes <= 0:
             raise ValueError("CHAOXING_MAX_FILE_MB must be positive")
+        if self.request_delay_ms < 0:
+            raise ValueError("CHAOXING_REQUEST_DELAY_MS must be non-negative")

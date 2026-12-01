@@ -1,12 +1,14 @@
-# 学习通文件 MCP
+# 学习通文件与章节题目 MCP
 
-让支持 MCP 的 AI 客户端查找并下载你在超星学习通中有权访问的课程文件。
+让支持 MCP 的 AI 客户端只读查找、下载你在超星学习通中有权访问的课程文件，以及读取课程章节目录与章节测验题目用于复习整理。
 
 适用于这样的需求：
 
 > 找到我的《大学物理》课程，进入课程菜单的「资料」，展开所有文件夹，列出 PDF 和 PPT，再下载我选中的课件。
+>
+> 获取《中国近现代史纲要》所有章节内的测验题目，整理成复习题库。
 
-本项目提供课程枚举、资料目录浏览、递归搜索、页面附件发现和文件下载。使用本地 Cookie 登录，通过 **stdio** 与客户端通信，不需要大模型 API Key，也不需要单独启动 HTTP 服务。
+本项目提供课程枚举、资料目录浏览、递归搜索、章节目录与测验题目只读提取、页面附件发现和文件下载。使用本地 Cookie 登录，通过 **stdio** 与客户端通信，不需要大模型 API Key，也不需要单独启动 HTTP 服务。
 
 ## 目录
 
@@ -485,6 +487,7 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 | `CHAOXING_COOKIE_FILE` | `<项目目录>/.chaoxing/cookies.json` | 登录 Cookie JSON 的路径 |
 | `CHAOXING_DOWNLOAD_DIR` | `<项目目录>/downloads` | 所有下载文件的保存目录 |
 | `CHAOXING_MAX_FILE_MB` | `512` | 单文件上限，正整数，按 1024 × 1024 字节计算 |
+| `CHAOXING_REQUEST_DELAY_MS` | `250` | 批量扫描章节/卡片时的请求间隔（毫秒），非负整数，降低频控风险 |
 | `CHAOXING_EXTRA_DOMAINS` | 空 | 逗号分隔的附加文件主机或域名 |
 
 `.env.example` 只是配置参考，服务**不会自动加载 `.env`**。请把变量写入 MCP 客户端的 env，或在启动进程的环境中设置。为避免工作目录不同导致路径错误，建议全部使用绝对路径。
@@ -511,6 +514,9 @@ Cookie 仅从超星域名记录导入并按域发送，不会作为全局请求�
 | `list_courses` | 无 | 获取课程、教学班和主页链接，验证本次课程访问 |
 | `list_course_materials` | `course_id`、`class_id?`、`folder_id?`、`folder_enc?`、`page?` | 查看课程「资料」中的某一页 |
 | `find_course_materials` | `course_id`、`class_id?`、`keyword?`、`max_depth?`、`max_pages?` | 递归搜索资料目录与分页 |
+| `list_course_chapters` | `course_id`、`class_id?` | 获取课程章节目录（章/节层级、`chapter_id`、编号、标题与完成状态） |
+| `get_chapter_quizzes` | `course_id`、`chapter_id`、`class_id?` | 只读获取单个章节中所有卡片内的测验题目、选项与作答/参考答案 |
+| `get_course_quizzes` | `course_id`、`class_id?`、`keyword?`、`chapter_ids?`、`max_chapters?` | 遍历课程章节批量只读获取测验题目，可按关键词或章节 ID 过滤 |
 | `inspect_page` | `url` | 检查页面中的附件、链接或资料列表 |
 | `resolve_object` | `object_id`、`filename?` | 注册已知 objectId |
 | `download_file` | `resource_id`、`filename?` | 下载单个文件，可重命名 |
@@ -524,7 +530,7 @@ Cookie 仅从超星域名记录导入并按域发送，不会作为全局请求�
 
 检查 command 是否指向项目 `.venv` 中的 Python、args 是否为 `-m chaoxing_files.server`，以及是否完成项目安装。随后重启对应 MCP 服务，必要时重新打开客户端或新建聊天。
 
-当前服务提供 8 个工具，包括 `list_course_materials` 和 `find_course_materials`。支持按需加载的客户端可能不会一次展示全部工具，应在服务管理界面或实际调用中确认。
+当前服务提供 11 个工具，包括课程资料工具（`list_course_materials`、`find_course_materials`）与章节题目工具（`list_course_chapters`、`get_chapter_quizzes`、`get_course_quizzes`）。支持按需加载的客户端可能不会一次展示全部工具，应在服务管理界面或实际调用中确认。
 
 ### `ModuleNotFoundError: No module named 'chaoxing_files'`
 
@@ -623,8 +629,9 @@ uv run ruff check .
 chaoxing-files-mcp/
 ├── src/chaoxing_files/
 │   ├── server.py                 # MCP 工具与 stdio 入口
-│   ├── client.py                 # 会话、课程请求、递归浏览和下载
+│   ├── client.py                 # 会话、课程请求、递归浏览、章节拉取和下载
 │   ├── materials.py              # 新旧版课程资料解析与导航
+│   ├── chapters.py               # 课程章节目录、学习卡片与测验题目解析
 │   ├── parsing.py                # 通用页面附件提取
 │   └── config.py                 # 环境变量配置
 ├── tests/                        # 模拟接口与协议测试
@@ -639,9 +646,9 @@ chaoxing-files-mcp/
 
 ## 支持范围与实现来源
 
-本项目只查询和下载账号有权访问的文件，不包含答题、作业提交、签到、刷课、文档生成或验证码识别。读取页面和下载文件仍可能被平台记录为访问行为。
+本项目严格只读，只查询和下载账号有权访问的课程资料与章节题目，不包含答题、作业提交、签到、刷课、文档生成或验证码识别。读取页面和下载文件仍可能被平台记录为访问行为。
 
-课程「资料」已适配新版 `/mooc2-ans/coursedata/stu-datalist` 与旧版 `/mooc-ans/coursedata`。其他页面通过可解析的链接和附件属性发现文件；专门的云盘目录、未适配的动态页面、嵌入脚本的章节任务数据、DRM 视频和直播尚未覆盖。该服务使用非官方接口，平台变化后可能需要调整。
+课程「资料」已适配新版 `/mooc2-ans/coursedata/stu-datalist` 与旧版 `/mooc-ans/coursedata`；课程「章节」与「章节测验」已适配新旧版章节目录、`/mycourse/studentstudyAjax`、`/knowledge/cards` 与 `/mooc-ans/api/work` 只读提取（当页面启用 `@font-face` 字体混淆时会在 `font_obfuscated` 与 `warnings` 中显式提示）。其他页面通过可解析的链接和附件属性发现文件；专门的云盘目录、未适配的动态页面、DRM 视频和直播尚未覆盖。该服务使用非官方接口，平台变化后可能需要调整。
 
 参考 [Aemiser/chaoxing_mcp](https://github.com/Aemiser/chaoxing_mcp) 的课程列表接口、附件 objectId 形式与超星预览下载流程，独立实现文件服务，没有复制其实现代码。协议基于 [MCP 官方 Python SDK](https://github.com/modelcontextprotocol/python-sdk)，HTTP 请求基于 [HTTPX](https://www.python-httpx.org/)。
 

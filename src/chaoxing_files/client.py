@@ -13,6 +13,12 @@ from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from .chapters import (
+    parse_card_count,
+    parse_chapter_cards,
+    parse_chapters,
+    parse_quiz_page,
+)
 from .config import Settings
 from .materials import is_materials_url, parse_materials, update_query
 from .parsing import object_url, parse_page
@@ -20,6 +26,10 @@ from .parsing import object_url, parse_page
 
 class ChaoxingError(ValueError):
     pass
+
+
+class ChaoxingAuthError(ChaoxingError):
+    """Raised on login expiry, 401/403/202, or anti-spider/captcha checks."""
 
 
 def safe_filename(name: str) -> str:
@@ -143,8 +153,8 @@ class ChaoxingClient:
                     "verifycode/studychapter",
                 )
             ):
-                raise ChaoxingError(
-                    "登录已失效、无访问权限或需要人工验证码，请在浏览器完成后更新 Cookie。"
+                raise ChaoxingAuthError(
+                    "登录已失效、无访问权限或触发频控/人工验证码，请稍后重试或在浏览器完成后更新 Cookie。"
                 )
             host = (urlsplit(url).hostname or "").lower()
             headers = (
@@ -171,13 +181,17 @@ class ChaoxingClient:
                         "verifycode/studychapter",
                     )
                 ):
-                    raise ChaoxingError(
-                        "登录已失效、无访问权限或需要人工验证码，请在浏览器完成后更新 Cookie。"
+                    raise ChaoxingAuthError(
+                        "登录已失效、无访问权限或触发频控/人工验证码，请稍后重试或在浏览器完成后更新 Cookie。"
                     )
                 response.raise_for_status()
                 yield response
                 return
         raise ChaoxingError("重定向次数过多。")
+
+    def _throttle(self):
+        if self.settings.request_delay_ms > 0:
+            time.sleep(self.settings.request_delay_ms / 1000.0)
 
     def get_page(self, url: str) -> tuple[str, str]:
         with self.response(url) as r:
@@ -193,7 +207,7 @@ class ChaoxingClient:
                 or "antispiderShowVerify" in text
                 or "verifycode/studychapter" in text.lower()
             ):
-                raise ChaoxingError("需要重新登录或人工验证，请更新 Cookie。")
+                raise ChaoxingAuthError("需要重新登录或人工验证，请更新 Cookie。")
             return text, str(r.url)
 
     def list_courses(self) -> list[dict]:
@@ -347,7 +361,7 @@ class ChaoxingClient:
             )
         return self._register_materials(parsed, final_url)
 
-    def _material_root(self, course_id: str, class_id: str) -> dict:
+    def _resolve_course(self, course_id: str, class_id: str = "") -> dict:
         if not course_id.isdecimal() or (class_id and not class_id.isdecimal()):
             raise ChaoxingError("course_id 和 class_id 必须为课程列表返回的数字 ID。")
         courses = [
@@ -359,7 +373,10 @@ class ChaoxingClient:
             raise ChaoxingError(
                 "课程未找到或存在多个教学班，请先 list_courses 并指定正确的 class_id。"
             )
-        course = courses[0]
+        return courses[0]
+
+    def _material_root(self, course_id: str, class_id: str) -> dict:
+        course = self._resolve_course(course_id, class_id)
         url = update_query(
             "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist",
             courseid=course_id,
@@ -507,6 +524,314 @@ class ChaoxingClient:
             "complete": not (errors or queue or depth_limited),
             "page_limit_reached": bool(queue),
             "depth_limit_reached": depth_limited,
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    def _list_chapters_for_course(self, course: dict) -> dict:
+        mooc2_url = update_query(
+            "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse",
+            courseid=course["courseid"],
+            clazzid=course["clazzid"],
+            cpi=course["cpi"],
+            ut="s",
+        )
+        parsed = None
+        try:
+            text, final_url = self.get_page(mooc2_url)
+            candidate = parse_chapters(text, final_url)
+            if candidate["recognized"]:
+                parsed = candidate
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code not in (404, 405, 500, 502, 503):
+                raise
+        if parsed is None:
+            text, final_url = self.get_page(course["url"])
+            candidate = parse_chapters(text, final_url)
+            if not candidate["recognized"]:
+                raise ChaoxingError(
+                    "未识别课程章节目录（可能无权限或平台结构变化），不能视为空课程。"
+                )
+            parsed = candidate
+        return {
+            "course_id": course["courseid"],
+            "class_id": course["clazzid"],
+            "course_name": course["name"],
+            "chapter_count": len(parsed["chapters"]),
+            "chapters": parsed["chapters"],
+            "warnings": parsed["warnings"],
+        }
+
+    def list_course_chapters(self, course_id: str, class_id: str = "") -> dict:
+        course = self._resolve_course(course_id, class_id)
+        return self._list_chapters_for_course(course)
+
+    def _fetch_chapter_quizzes(
+        self,
+        course: dict,
+        chapter_id: str,
+        max_cards: int = 20,
+        throttle: bool = False,
+    ) -> dict:
+        ajax_url = update_query(
+            "https://mooc1.chaoxing.com/mycourse/studentstudyAjax",
+            courseId=course["courseid"],
+            clazzid=course["clazzid"],
+            chapterId=chapter_id,
+            cpi=course["cpi"],
+            verificationcode="",
+            mooc2="1",
+        )
+        warnings: list[str] = []
+        errors: list[dict] = []
+        card_count: int | None = None
+        if throttle:
+            self._throttle()
+        try:
+            ajax_text, _ = self.get_page(ajax_url)
+            card_count = parse_card_count(ajax_text)
+        except ChaoxingAuthError:
+            raise
+        except (ChaoxingError, httpx.RequestError, httpx.HTTPStatusError) as e:
+            warnings.append(
+                f"章节 {chapter_id} 卡片数接口不可用，已回退检查第 1 张卡片：{e}"
+            )
+            card_count = 1
+        if card_count is None:
+            card_count = 1
+
+        if card_count == 0:
+            return {
+                "cards_checked": 0,
+                "quizzes": [],
+                "errors": errors,
+                "warnings": warnings,
+            }
+
+        if card_count > max_cards:
+            warnings.append(
+                f"章节 {chapter_id} 共有 {card_count} 张卡片，仅检查前 {max_cards} 张。"
+            )
+        limit = min(card_count, max_cards)
+        seen_works: set[tuple[str, str]] = set()
+        quizzes: list[dict] = []
+        cards_checked = 0
+
+        for num in range(limit):
+            cards_checked += 1
+            if throttle or num > 0:
+                self._throttle()
+            cards_url = update_query(
+                "https://mooc1.chaoxing.com/knowledge/cards",
+                clazzid=course["clazzid"],
+                courseid=course["courseid"],
+                knowledgeid=chapter_id,
+                num=num,
+                ut="s",
+                cpi=course["cpi"],
+                mooc2="1",
+            )
+            try:
+                ctext, cfinal_url = self.get_page(cards_url)
+            except ChaoxingAuthError:
+                raise
+            except (ChaoxingError, httpx.RequestError, httpx.HTTPStatusError) as e:
+                message = (
+                    str(e)
+                    if isinstance(e, ChaoxingError)
+                    else (
+                        f"HTTP {e.response.status_code}"
+                        if isinstance(e, httpx.HTTPStatusError)
+                        else "网络请求失败"
+                    )
+                )
+                errors.append(
+                    {"chapter_id": chapter_id, "card_index": num, "error": message}
+                )
+                continue
+
+            card_data = parse_chapter_cards(ctext, cfinal_url)
+            for work in card_data["works"]:
+                wkey = (work["work_id"], work["job_id"])
+                if wkey in seen_works:
+                    continue
+                seen_works.add(wkey)
+                if throttle:
+                    self._throttle()
+                try:
+                    wtext, wfinal_url = self.get_page(work["url"])
+                except ChaoxingAuthError:
+                    raise
+                except (ChaoxingError, httpx.RequestError, httpx.HTTPStatusError) as e:
+                    message = (
+                        str(e)
+                        if isinstance(e, ChaoxingError)
+                        else (
+                            f"HTTP {e.response.status_code}"
+                            if isinstance(e, httpx.HTTPStatusError)
+                            else "网络请求失败"
+                        )
+                    )
+                    errors.append(
+                        {
+                            "chapter_id": chapter_id,
+                            "card_index": num,
+                            "work_id": work["work_id"],
+                            "title": work["title"],
+                            "error": message,
+                        }
+                    )
+                    continue
+                parsed_quiz = parse_quiz_page(wtext, wfinal_url)
+                if not parsed_quiz["recognized"]:
+                    errors.append(
+                        {
+                            "chapter_id": chapter_id,
+                            "card_index": num,
+                            "work_id": work["work_id"],
+                            "title": work["title"],
+                            "error": parsed_quiz["error"]
+                            or "未识别测验页面结构（可能无权限或平台接口变化）。",
+                        }
+                    )
+                    continue
+                quiz_title = work["title"] or parsed_quiz["title"]
+                quizzes.append(
+                    {
+                        "work_id": work["work_id"],
+                        "job_id": work["job_id"],
+                        "title": quiz_title,
+                        "card_index": num,
+                        "status": parsed_quiz["status"],
+                        "full_score": parsed_quiz["full_score"],
+                        "font_obfuscated": parsed_quiz["font_obfuscated"],
+                        "question_count": len(parsed_quiz["questions"]),
+                        "questions": parsed_quiz["questions"],
+                        "warnings": parsed_quiz["warnings"],
+                    }
+                )
+                warnings.extend(parsed_quiz["warnings"])
+
+        return {
+            "cards_checked": cards_checked,
+            "quizzes": quizzes,
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    def get_chapter_quizzes(
+        self, course_id: str, chapter_id: str, class_id: str = ""
+    ) -> dict:
+        if not chapter_id.isdecimal():
+            raise ChaoxingError("chapter_id 必须为章节列表返回的数字 ID。")
+        course = self._resolve_course(course_id, class_id)
+        fetched = self._fetch_chapter_quizzes(course, chapter_id)
+        return {
+            "course_id": course["courseid"],
+            "class_id": course["clazzid"],
+            "course_name": course["name"],
+            "chapter_id": chapter_id,
+            "cards_checked": fetched["cards_checked"],
+            "quiz_count": len(fetched["quizzes"]),
+            "question_count": sum(q["question_count"] for q in fetched["quizzes"]),
+            "quizzes": fetched["quizzes"],
+            "complete": not fetched["errors"],
+            "errors": fetched["errors"],
+            "warnings": fetched["warnings"],
+        }
+
+    def get_course_quizzes(
+        self,
+        course_id: str,
+        class_id: str = "",
+        keyword: str = "",
+        chapter_ids: list[str] | None = None,
+        max_chapters: int = 100,
+    ) -> dict:
+        if not 1 <= max_chapters <= 300:
+            raise ChaoxingError("max_chapters 必须在 1～300 之间。")
+        wanted_ids: list[str] | None = None
+        if chapter_ids is not None:
+            wanted_ids = list(dict.fromkeys(str(cid).strip() for cid in chapter_ids))
+            if not wanted_ids or not all(cid.isdecimal() for cid in wanted_ids):
+                raise ChaoxingError("chapter_ids 必须是非空的数字章节 ID 列表。")
+        course = self._resolve_course(course_id, class_id)
+        catalog = self._list_chapters_for_course(course)
+        all_chapters = catalog["chapters"]
+        if wanted_ids is not None:
+            by_id = {ch["chapter_id"]: ch for ch in all_chapters}
+            matched = [by_id[cid] for cid in wanted_ids if cid in by_id]
+            missing = [cid for cid in wanted_ids if cid not in by_id]
+        else:
+            kw = keyword.casefold()
+            matched = [
+                ch
+                for ch in all_chapters
+                if not kw
+                or kw
+                in " ".join(
+                    (ch["unit_number"], ch["unit_title"], ch["number"], ch["title"])
+                ).casefold()
+            ]
+            missing = []
+        target = matched[:max_chapters]
+        chapter_limit_reached = len(matched) > max_chapters
+
+        quizzes: list[dict] = []
+        errors: list[dict] = []
+        warnings: list[str] = list(catalog["warnings"])
+        if missing:
+            warnings.append(f"以下 chapter_id 未在课程章节目录中找到：{', '.join(missing)}")
+
+        chapters_scanned = 0
+        stopped_early = False
+        for idx, ch in enumerate(target):
+            chapters_scanned += 1
+            try:
+                fetched = self._fetch_chapter_quizzes(
+                    course, ch["chapter_id"], throttle=(idx > 0 or len(target) > 1)
+                )
+            except ChaoxingAuthError as e:
+                stopped_early = True
+                errors.append(
+                    {
+                        "chapter_id": ch["chapter_id"],
+                        "chapter_title": ch["title"],
+                        "error": (
+                            f"{e} 已停止扫描剩余章节以防触发更多风控；"
+                            "建议使用 keyword 或 chapter_ids 缩小范围，或稍后重试。"
+                        ),
+                    }
+                )
+                break
+            for q in fetched["quizzes"]:
+                quizzes.append(
+                    {
+                        "chapter_id": ch["chapter_id"],
+                        "chapter_number": ch["number"],
+                        "chapter_title": ch["title"],
+                        "unit_number": ch["unit_number"],
+                        "unit_title": ch["unit_title"],
+                        **q,
+                    }
+                )
+            errors.extend(fetched["errors"])
+            warnings.extend(fetched["warnings"])
+
+        return {
+            "course_id": course["courseid"],
+            "class_id": course["clazzid"],
+            "course_name": course["name"],
+            "keyword": keyword,
+            "total_chapters": len(all_chapters),
+            "matched_chapters": len(matched),
+            "chapters_scanned": chapters_scanned,
+            "quiz_count": len(quizzes),
+            "question_count": sum(q["question_count"] for q in quizzes),
+            "quizzes": quizzes,
+            "complete": not (errors or chapter_limit_reached or stopped_early),
+            "chapter_limit_reached": chapter_limit_reached,
+            "stopped_early": stopped_early,
             "errors": errors,
             "warnings": warnings,
         }

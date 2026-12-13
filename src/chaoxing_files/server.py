@@ -21,7 +21,7 @@ async def lifespan(server):
 
 
 mcp = FastMCP(
-    "chaoxing-files",
+    "chaoxing_mcp",
     lifespan=lifespan,
     instructions=(
         "只读学习通课程资料与章节题目工具。先 list_courses。课程菜单中的『资料』优先使用 list_course_materials，"
@@ -59,7 +59,7 @@ def call(fn, *args):
 def health_check() -> dict:
     """检查本地配置是否就绪，不请求网络、不返回 Cookie 内容。"""
     return {
-        "service": "chaoxing-files",
+        "service": "chaoxing_mcp",
         "cookie_file_exists": client.settings.cookie_file.is_file(),
         "download_dir": str(client.settings.download_dir.resolve()),
         "max_file_bytes": client.settings.max_bytes,

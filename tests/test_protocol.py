@@ -33,7 +33,7 @@ def test_stdio_tools_and_health():
                     }
                     health = await session.call_tool("health_check", {})
                     assert not health.isError
-                    assert "chaoxing-files" in health.content[0].text
+                    assert "chaoxing_mcp" in health.content[0].text
                     batch = await session.call_tool(
                         "download_files", {"resource_ids": ["x"] * 51}
                     )

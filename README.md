@@ -42,8 +42,8 @@
 ### 克隆仓库
 
 ```sh
-git clone https://github.com/Zerius486/chaoxing-files-mcp.git
-cd chaoxing-files-mcp
+git clone https://github.com/Zerius486/chaoxing_mcp.git
+cd chaoxing_mcp
 ```
 
 后续安装命令都在项目根目录执行。
@@ -155,7 +155,7 @@ mkdir -p .chaoxing
 将 JSON 文件保存为 UTF-8 编码的：
 
 ```text
-chaoxing-files-mcp/
+chaoxing_mcp/
 └── .chaoxing/
     └── cookies.json
 ```
@@ -166,7 +166,7 @@ Cookie 等同登录凭证，只保存在本机。不要发到 AI 聊天、Issue 
 
 选择自己使用的客户端，完成对应配置即可。**不需要提前在终端运行服务**：客户端会启动 Python 子进程，并通过 stdin/stdout 与它通信。
 
-下面的静态配置使用 `C:/path/to/chaoxing-files-mcp` 作为项目路径占位符。请替换为实际的**绝对路径**，不要直接照抄该路径。
+下面的静态配置使用 `C:/path/to/chaoxing_mcp` 作为项目路径占位符。请替换为实际的**绝对路径**，不要直接照抄该路径。
 
 | 路径 | Windows | macOS / Linux |
 | --- | --- | --- |
@@ -180,14 +180,14 @@ Cookie 等同登录凭证，只保存在本机。不要发到 AI 聊天、Issue 
 
 ```powershell
 $ProjectDir = (Get-Location).Path
-codex mcp add chaoxing-files --env "CHAOXING_COOKIE_FILE=$ProjectDir/.chaoxing/cookies.json" --env "CHAOXING_DOWNLOAD_DIR=$ProjectDir/downloads" -- "$ProjectDir/.venv/Scripts/python.exe" -m chaoxing_files.server
+codex mcp add chaoxing_mcp --env "CHAOXING_COOKIE_FILE=$ProjectDir/.chaoxing/cookies.json" --env "CHAOXING_DOWNLOAD_DIR=$ProjectDir/downloads" -- "$ProjectDir/.venv/Scripts/python.exe" -m chaoxing_files.server
 codex mcp list
 ```
 
 macOS / Linux：
 
 ```sh
-codex mcp add chaoxing-files \
+codex mcp add chaoxing_mcp \
   --env "CHAOXING_COOKIE_FILE=$PWD/.chaoxing/cookies.json" \
   --env "CHAOXING_DOWNLOAD_DIR=$PWD/downloads" \
   -- "$PWD/.venv/bin/python" -m chaoxing_files.server
@@ -197,31 +197,31 @@ codex mcp list
 也可以手动配置 `~/.codex/config.toml`。与 CLI 添加方式任选一种，避免重复注册：
 
 ```toml
-[mcp_servers.chaoxing-files]
-command = "C:/path/to/chaoxing-files-mcp/.venv/Scripts/python.exe"
+[mcp_servers.chaoxing_mcp]
+command = "C:/path/to/chaoxing_mcp/.venv/Scripts/python.exe"
 args = ["-m", "chaoxing_files.server"]
 tool_timeout_sec = 600
 
-[mcp_servers.chaoxing-files.env]
-CHAOXING_COOKIE_FILE = "C:/path/to/chaoxing-files-mcp/.chaoxing/cookies.json"
-CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
+[mcp_servers.chaoxing_mcp.env]
+CHAOXING_COOKIE_FILE = "C:/path/to/chaoxing_mcp/.chaoxing/cookies.json"
+CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing_mcp/downloads"
 ```
 
 保存后重新打开 Codex 或重新启动对应 MCP 服务，再进行[首次连接检查](#4-首次连接检查)。配置命令与格式见 [Codex 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。
 
 ### 3.2 Antigravity
 
-在全局配置文件 `~/.gemini/config/mcp_config.json` 中添加 `chaoxing-files`。Windows 对应路径为 `%USERPROFILE%\.gemini\config\mcp_config.json`。
+在全局配置文件 `~/.gemini/config/mcp_config.json` 中添加 `chaoxing_mcp`。Windows 对应路径为 `%USERPROFILE%\.gemini\config\mcp_config.json`。
 
 ```json
 {
   "mcpServers": {
-    "chaoxing-files": {
-      "command": "C:/path/to/chaoxing-files-mcp/.venv/Scripts/python.exe",
+    "chaoxing_mcp": {
+      "command": "C:/path/to/chaoxing_mcp/.venv/Scripts/python.exe",
       "args": ["-m", "chaoxing_files.server"],
       "env": {
-        "CHAOXING_COOKIE_FILE": "C:/path/to/chaoxing-files-mcp/.chaoxing/cookies.json",
-        "CHAOXING_DOWNLOAD_DIR": "C:/path/to/chaoxing-files-mcp/downloads"
+        "CHAOXING_COOKIE_FILE": "C:/path/to/chaoxing_mcp/.chaoxing/cookies.json",
+        "CHAOXING_DOWNLOAD_DIR": "C:/path/to/chaoxing_mcp/downloads"
       },
       "timeoutSeconds": 600
     }
@@ -229,7 +229,7 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 }
 ```
 
-已有其他服务时，只把 `chaoxing-files` 这一项合并到现有 `mcpServers` 中，不要覆盖整个配置文件。空白配置文件可以直接填入完整示例；JSON 不允许尾随逗号。
+已有其他服务时，只把 `chaoxing_mcp` 这一项合并到现有 `mcpServers` 中，不要覆盖整个配置文件。空白配置文件可以直接填入完整示例；JSON 不允许尾随逗号。
 
 保存后在 **Customizations → Installed → MCP Servers** 中查看、重启服务，也可以重新启动 Antigravity。不同版本入口可能有变化，实际配置位置可通过应用中的 MCP 管理界面确认。参见 [Antigravity 官方 MCP 文档](https://antigravity.google/docs/mcp)。
 
@@ -239,20 +239,20 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 
 ```yaml
 - insert:
-    - id: mcp-chaoxing-files
+    - id: mcp-chaoxing-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
-        serverName: chaoxing-files
+        serverName: chaoxing_mcp
         transport: stdio
-        command: C:/path/to/chaoxing-files-mcp/.venv/Scripts/python.exe
+        command: C:/path/to/chaoxing_mcp/.venv/Scripts/python.exe
         args: ["-m", "chaoxing_files.server"]
         env:
-          CHAOXING_COOKIE_FILE: C:/path/to/chaoxing-files-mcp/.chaoxing/cookies.json
-          CHAOXING_DOWNLOAD_DIR: C:/path/to/chaoxing-files-mcp/downloads
+          CHAOXING_COOKIE_FILE: C:/path/to/chaoxing_mcp/.chaoxing/cookies.json
+          CHAOXING_DOWNLOAD_DIR: C:/path/to/chaoxing_mcp/downloads
         toolCallTimeoutMs: 600000
 ```
 
-保留原有 YAML 条目，确保同一作用域内没有其他名为 `chaoxing-files` 的服务。配置为 `[]` 的空文件应替换为以上数组条目，不要把条目写在 `[]` 后面。
+保留原有 YAML 条目，确保同一作用域内没有其他名为 `chaoxing_mcp` 的服务。配置为 `[]` 的空文件应替换为以上数组条目，不要把条目写在 `[]` 后面。
 
 保存后重启对应 profile 或桌面应用。版本采用设置界面管理 MCP 时，也可以按界面要求填写相同的 stdio command、args 和 env；不要再重复添加 YAML 条目。连接参数见 [DeepSeek Harness 官方 MCP 客户端文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)。
 
@@ -260,7 +260,7 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 
 使用 [mcp-config.example.json](mcp-config.example.json) 作为模板，按客户端要求填写：
 
-- 服务名称：`chaoxing-files`。
+- 服务名称：`chaoxing_mcp`。
 - 传输方式：`stdio`。
 - command：项目虚拟环境中的 Python **可执行文件路径**。
 - args：`["-m", "chaoxing_files.server"]`。
@@ -272,7 +272,7 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 
 在客户端中发送：
 
-> 使用 chaoxing-files，先调用 health_check 检查配置，再调用 list_courses 验证登录，告诉我是否能访问课程。
+> 使用 chaoxing_mcp，先调用 health_check 检查配置，再调用 list_courses 验证登录，告诉我是否能访问课程。
 
 按下面的顺序判断：
 
@@ -290,7 +290,7 @@ CHAOXING_DOWNLOAD_DIR = "C:/path/to/chaoxing-files-mcp/downloads"
 
 把下面的话发给已连接服务的客户端，将课程名换成自己的：
 
-> 使用 chaoxing-files 找到《大学物理》课程，递归浏览课程菜单中的「资料」，列出所有 PDF、PPT、PPTX，显示文件所在目录。先不要下载；如果有分页、扫描限制或错误，请说明。
+> 使用 chaoxing_mcp 找到《大学物理》课程，递归浏览课程菜单中的「资料」，列出所有 PDF、PPT、PPTX，显示文件所在目录。先不要下载；如果有分页、扫描限制或错误，请说明。
 
 选好文件后继续说：
 
@@ -626,7 +626,7 @@ uv run ruff check .
 ### 项目结构
 
 ```text
-chaoxing-files-mcp/
+chaoxing_mcp/
 ├── src/chaoxing_files/
 │   ├── server.py                 # MCP 工具与 stdio 入口
 │   ├── client.py                 # 会话、课程请求、递归浏览、章节拉取和下载

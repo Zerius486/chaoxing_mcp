@@ -3,19 +3,27 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "chaoxing-files-mcp"
-version = "0.2.0"
+name = "chaoxing_mcp"
+version = "0.2.1"
 description = "Read-only Chaoxing file discovery, download, and chapter quiz extraction MCP"
 readme = "README.md"
 license = "MIT"
+authors = [
+    { name = "Daoqingfeng Cai", email = "cdqf486@nuaa.edu.cn" },
+]
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.20,<2", "httpx>=0.28,<1", "beautifulsoup4>=4.12,<5"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.12"]
 
+[project.urls]
+Homepage = "https://github.com/Zerius486/chaoxing_mcp"
+Repository = "https://github.com/Zerius486/chaoxing_mcp"
+Issues = "https://github.com/Zerius486/chaoxing_mcp/issues"
+
 [project.scripts]
-chaoxing-files-mcp = "chaoxing_files.server:main"
+chaoxing_mcp = "chaoxing_files.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chaoxing_files"]

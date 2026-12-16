@@ -4,14 +4,14 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from chaoxing_files.chapters import (
+from chaoxing_mcp.errors import ChaoxingError
+from chaoxing_mcp.parsers.chapters import (
     extract_marg,
     parse_card_count,
     parse_chapter_cards,
     parse_chapters,
-    parse_quiz_page,
 )
-from chaoxing_files.client import ChaoxingError
+from chaoxing_mcp.parsers.quizzes import parse_quiz_page
 
 MOOC2_CHAPTERS_URL = (
     "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse"
@@ -283,7 +283,8 @@ def test_parse_quiz_page_graded_unsubmitted_mooc2_and_errors():
     assert not err["recognized"] and "3004" in err["error"]
 
 
-def test_client_list_chapters_fallback_to_legacy(make_client):
+@pytest.mark.anyio
+async def test_client_list_chapters_fallback_to_legacy(make_client):
     def handler(r):
         assert r.method == "GET"
         if "backclazzdata" in r.url.path:
@@ -292,13 +293,14 @@ def test_client_list_chapters_fallback_to_legacy(make_client):
             return httpx.Response(404)
         return httpx.Response(200, text=legacy_chapters_html())
 
-    result = make_client(handler).list_course_chapters("1", "2")
+    result = await make_client(handler).list_course_chapters("1", "2")
     assert result["course_name"] == "中国近现代史纲要"
     assert result["chapter_count"] == 1
     assert result["chapters"][0]["chapter_id"] == "102"
 
 
-def test_client_multi_card_and_course_quizzes(make_client):
+@pytest.mark.anyio
+async def test_client_multi_card_and_course_quizzes(make_client):
     requested_cards = []
 
     def handler(r):
@@ -331,19 +333,19 @@ def test_client_multi_card_and_course_quizzes(make_client):
         raise AssertionError(f"unexpected url: {r.url}")
 
     client = make_client(handler)
-    res = client.get_course_quizzes("1", "2")
+    res = await client.get_course_quizzes("1", "2")
     assert res["complete"] is True
     assert res["total_chapters"] == 2
     assert res["chapters_scanned"] == 2
     assert res["quiz_count"] == 1
     assert res["question_count"] == 2
-    # Chapter 101 had cardcount=0 so /knowledge/cards was skipped; 102 checked num=0 and num=1.
     assert requested_cards == [("102", "0"), ("102", "1")]
     assert res["quizzes"][0]["card_index"] == 1
     assert res["quizzes"][0]["chapter_number"] == "1.2"
 
 
-def test_client_course_quizzes_keyword_limit_and_partial_error(make_client):
+@pytest.mark.anyio
+async def test_client_course_quizzes_keyword_limit_and_partial_error(make_client):
     def handler(r):
         if "backclazzdata" in r.url.path:
             return courses_response()
@@ -364,18 +366,19 @@ def test_client_course_quizzes_keyword_limit_and_partial_error(make_client):
         return httpx.Response(404)
 
     client = make_client(handler)
-    limited = client.get_course_quizzes("1", "2", max_chapters=1)
+    limited = await client.get_course_quizzes("1", "2", max_chapters=1)
     assert limited["complete"] is False
     assert limited["chapter_limit_reached"] is True
 
-    filtered = client.get_course_quizzes("1", "2", keyword="测验")
+    filtered = await client.get_course_quizzes("1", "2", keyword="测验")
     assert filtered["matched_chapters"] == 1
     assert filtered["complete"] is False
     assert filtered["errors"] and "3004" in filtered["errors"][0]["error"]
     assert filtered["warnings"]
 
 
-def test_client_course_quizzes_chapter_ids_and_auth_fail_fast(make_client):
+@pytest.mark.anyio
+async def test_client_course_quizzes_chapter_ids_and_auth_fail_fast(make_client):
     seen_chapters = []
 
     def handler(r):
@@ -392,28 +395,114 @@ def test_client_course_quizzes_chapter_ids_and_auth_fail_fast(make_client):
         return httpx.Response(404)
 
     client = make_client(handler)
-    stopped = client.get_course_quizzes("1", "2")
+    stopped = await client.get_course_quizzes("1", "2")
     assert stopped["complete"] is False
     assert stopped["stopped_early"] is True
     assert stopped["chapters_scanned"] == 1
-    assert seen_chapters == ["101"]  # Must NOT keep hammering chapter 102 after 403!
+    assert seen_chapters == ["101"]
 
-    selected = client.get_course_quizzes("1", "2", chapter_ids=["102", "999"])
+    selected = await client.get_course_quizzes("1", "2", chapter_ids=["102", "999"])
     assert selected["matched_chapters"] == 1
     assert any("999" in w for w in selected["warnings"])
 
 
-def test_chapter_bad_input_makes_no_requests(make_client):
+@pytest.mark.anyio
+async def test_chapter_bad_input_makes_no_requests(make_client):
     client = make_client(lambda _: pytest.fail("unexpected request"))
     with pytest.raises(ChaoxingError):
-        client.list_course_chapters("bad-id")
+        await client.list_course_chapters("bad-id")
     with pytest.raises(ChaoxingError):
-        client.get_chapter_quizzes("1", "not-a-chapter")
+        await client.get_chapter_quizzes("1", "not-a-chapter")
     with pytest.raises(ChaoxingError):
-        client.get_course_quizzes("1", max_chapters=0)
+        await client.get_course_quizzes("1", max_chapters=0)
     with pytest.raises(ChaoxingError):
-        client.get_course_quizzes("1", max_chapters=301)
+        await client.get_course_quizzes("1", max_chapters=301)
     with pytest.raises(ChaoxingError):
-        client.get_course_quizzes("1", chapter_ids=[])
+        await client.get_course_quizzes("1", chapter_ids=[])
     with pytest.raises(ChaoxingError):
-        client.get_course_quizzes("1", chapter_ids=["abc"])
+        await client.get_course_quizzes("1", chapter_ids=["abc"])
+
+
+def test_legacy_multiline_answers_and_tf_icons():
+    html = """<div class="ceyan_name"><h3>综合练习</h3></div>
+    <div class="TiMu" data="501">
+      <div class="Zy_TItle"><i>1</i><div>【简答题】简述历史意义。</div></div>
+      <div class="Py_answer">
+        我的答案：第一点意义\n第二点意义
+        正确答案：标准第一点\n标准第二点
+        <span class="marking_bandui"></span>
+      </div>
+    </div>
+    <div class="TiMu" data="502">
+      <div class="Zy_TItle"><i>2</i><div>【判断题】地球是圆的。</div></div>
+      <div class="newAnswerBx">
+        <div class="myAnswer"><i class="ri"></i></div>
+        <div class="correctAnswer"><i class="wr"></i></div>
+        <span class="marking_cuo"></span>
+      </div>
+    </div>"""
+    parsed = parse_quiz_page(html, "https://mooc1.chaoxing.com/mooc-ans/api/work")
+    assert parsed["recognized"]
+    q1, q2 = parsed["questions"]
+    assert q1["my_answer"] == "第一点意义\n第二点意义"
+    assert q1["correct_answer"] == "标准第一点\n标准第二点"
+    assert q1["result"] == "partial"
+    assert q2["my_answer"] == "对"
+    assert q2["correct_answer"] == "错"
+
+
+@pytest.mark.anyio
+async def test_card_probing_when_ajax_fails_and_chapter_content_and_files(make_client):
+    seen_cards = []
+
+    def handler(r):
+        if "backclazzdata" in r.url.path:
+            return courses_response()
+        if "studentcourse" in r.url.path:
+            return httpx.Response(200, text=mooc2_chapters_html())
+        if "studentstudyAjax" in r.url.path:
+            return httpx.Response(500)
+        if "/knowledge/cards" in r.url.path:
+            cid = r.url.params["knowledgeid"]
+            num = r.url.params["num"]
+            seen_cards.append((cid, num))
+            if num == "0":
+                return httpx.Response(
+                    200,
+                    text='<div class="ans-cc"><p>本章学习导读</p><img src="/img/fig1.png"></div>'
+                    '<script>mArg = {"defaults":{"courseid":1,"clazzId":2,"knowledgeid":102,"cpi":3,"ktoken":"k"},'
+                    '"attachments":[{"type":"document","jobid":"jdoc","property":{"name":"讲义.pdf","objectid":"objpdf1","size":"1.2MB","type":".pdf"}}]};</script>',
+                )
+            if num == "1":
+                return httpx.Response(
+                    200,
+                    text='<script>mArg = {"defaults":{"courseid":1,"clazzId":2,"knowledgeid":102,"cpi":3,"ktoken":"k"},'
+                    '"attachments":[{"type":"workid","jobid":"jw1","enc":"e1","property":{"module":"work","workid":"w1","title":"第2张卡片测验"}}]};</script>',
+                )
+            return httpx.Response(200, text="<div>empty card</div>")
+        if "/api/work" in r.url.path:
+            return httpx.Response(200, text=graded_quiz_html())
+        if "ueditorupload/read" in r.url.path:
+            return httpx.Response(200, content=b"%PDF-chapter", headers={"content-type": "application/pdf"})
+        return httpx.Response(404)
+
+    client = make_client(handler)
+    quizzes = await client.get_chapter_quizzes("1", "102", "2")
+    assert quizzes["quiz_count"] == 1
+    assert quizzes["quizzes"][0]["card_index"] == 1
+    assert seen_cards == [("102", "0"), ("102", "1"), ("102", "2")]
+
+    content = await client.get_chapter_content("1", "102", "2")
+    assert content["attachment_count"] == 1
+    att = content["attachments"][0]
+    assert att["downloadable"] is True and att["filename"] == "讲义.pdf"
+    assert content["text_sections"][0]["text"] == "本章学习导读"
+    assert content["text_sections"][0]["images"][0]["resource_id"]
+    assert content["quizzes"][0]["title"] == "第2张卡片测验"
+
+    ch_files = await client.find_course_chapter_files("1", "2", keyword=".pdf", chapter_ids=["102"])
+    assert ch_files["matched_files"] == 1
+    rid = ch_files["files"][0]["resource_id"]
+    dl = await client.download(rid, preserve_structure=True)
+    assert "中国近现代史纲要" in dl["path"]
+    assert "1.2 测验" in dl["path"]

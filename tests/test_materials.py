@@ -3,8 +3,8 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from chaoxing_files.client import ChaoxingError
-from chaoxing_files.materials import parse_materials, to_open_args
+from chaoxing_mcp.errors import ChaoxingError
+from chaoxing_mcp.parsers.materials import parse_materials, to_open_args
 
 BASE = "https://mooc2-ans.chaoxing.com/mooc2-ans/coursedata/stu-datalist?courseid=1&clazzid=2&cpi=3"
 
@@ -88,17 +88,19 @@ def test_literal_arguments_not_executed():
     assert args[0] == "O'Brien, lecture" and args[9] == "enc"
 
 
-def test_restricted_file_has_no_resource_id(make_client):
+@pytest.mark.anyio
+async def test_restricted_file_has_no_resource_id(make_client):
     client = make_client(
         lambda _: httpx.Response(200, text=listing(file_row(down="0")))
     )
-    result = client.inspect_page(BASE)
+    result = await client.inspect_page(BASE)
     assert result["files"][0]["downloadable"] is False
     assert "resource_id" not in result["files"][0]
     assert client.resources == {}
 
 
-def test_recursive_folders_pagination_and_download(make_client):
+@pytest.mark.anyio
+async def test_recursive_folders_pagination_and_download(make_client):
     seen = []
 
     def handler(request):
@@ -121,17 +123,19 @@ def test_recursive_folders_pagination_and_download(make_client):
         )
 
     client = make_client(handler)
-    result = client.find_course_materials("1", "2", ".pptx")
+    result = await client.find_course_materials("1", "2", ".pptx")
     assert result["complete"] and result["matched_files"] == 2
     assert seen == [("0", 1), ("10", 1), ("10", 2)]
     assert result["files"][0]["folder_path"] == "参考课件"
-    assert client.download(result["files"][0]["resource_id"])["bytes"] == 9
+    assert "url" not in result["files"][0]
+    assert (await client.download(result["files"][0]["resource_id"]))["bytes"] == 9
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "depth,pages,flag", [(0, 10, "depth_limit_reached"), (8, 1, "page_limit_reached")]
 )
-def test_traversal_limits_are_explicit(make_client, depth, pages, flag):
+async def test_traversal_limits_are_explicit(make_client, depth, pages, flag):
     client = make_client(
         lambda r: (
             courses_response()
@@ -139,11 +143,12 @@ def test_traversal_limits_are_explicit(make_client, depth, pages, flag):
             else httpx.Response(200, text=listing(folder_row()))
         )
     )
-    result = client.find_course_materials("1", max_depth=depth, max_pages=pages)
+    result = await client.find_course_materials("1", max_depth=depth, max_pages=pages)
     assert not result["complete"] and result[flag]
 
 
-def test_folder_failure_is_partial_not_empty_success(make_client):
+@pytest.mark.anyio
+async def test_folder_failure_is_partial_not_empty_success(make_client):
     def handler(r):
         if "backclazzdata" in r.url.path:
             return courses_response()
@@ -151,12 +156,13 @@ def test_folder_failure_is_partial_not_empty_success(make_client):
             return httpx.Response(403)
         return httpx.Response(200, text=listing(folder_row() + file_row()))
 
-    result = make_client(handler).find_course_materials("1")
+    result = await make_client(handler).find_course_materials("1")
     assert not result["complete"]
     assert result["matched_files"] == 1 and result["errors"]
 
 
-def test_repeated_page_cannot_loop(make_client):
+@pytest.mark.anyio
+async def test_repeated_page_cannot_loop(make_client):
     client = make_client(
         lambda r: (
             courses_response()
@@ -164,7 +170,7 @@ def test_repeated_page_cannot_loop(make_client):
             else httpx.Response(200, text=listing(file_row(), page=1, total=2))
         )
     )
-    result = client.find_course_materials("1")
+    result = await client.find_course_materials("1")
     assert not result["complete"] and result["errors"]
     assert result["pages_read"] == 2
 
@@ -177,7 +183,8 @@ def test_skeleton_not_misreported_as_empty():
     assert parse_materials(listing(), BASE)["recognized"]
 
 
-def test_newer_endpoint_falls_back_to_signed_legacy_menu(make_client):
+@pytest.mark.anyio
+async def test_newer_endpoint_falls_back_to_signed_legacy_menu(make_client):
     def handler(r):
         if "backclazzdata" in r.url.path:
             return courses_response()
@@ -191,11 +198,12 @@ def test_newer_endpoint_falls_back_to_signed_legacy_menu(make_client):
         assert r.url.params["enc"] == "signed"
         return httpx.Response(200, text=listing(file_row()))
 
-    result = make_client(handler).list_course_materials("1")
+    result = await make_client(handler).list_course_materials("1")
     assert result["files"][0]["resource_id"]
 
 
-def test_folder_listing_auto_uses_root_folder_signature(make_client):
+@pytest.mark.anyio
+async def test_folder_listing_auto_uses_root_folder_signature(make_client):
     def handler(r):
         if "backclazzdata" in r.url.path:
             return courses_response()
@@ -204,15 +212,53 @@ def test_folder_listing_auto_uses_root_folder_signature(make_client):
             return httpx.Response(200, text=listing(file_row(), folder="10"))
         return httpx.Response(200, text=listing(folder_row()))
 
-    result = make_client(handler).list_course_materials("1", folder_id="10")
+    result = await make_client(handler).list_course_materials("1", folder_id="10")
     assert result["folder_id"] == "10" and len(result["files"]) == 1
 
 
-def test_bad_input_makes_no_requests(make_client):
+@pytest.mark.anyio
+async def test_bad_input_makes_no_requests(make_client):
     client = make_client(lambda _: pytest.fail("unexpected request"))
     with pytest.raises(ChaoxingError):
-        client.list_course_materials("1", page=0)
+        await client.list_course_materials("1", page=0)
     with pytest.raises(ChaoxingError):
-        client.find_course_materials("1", max_pages=0)
+        await client.find_course_materials("1", max_pages=0)
     with pytest.raises(ChaoxingError):
-        client.list_course_materials("not-an-id")
+        await client.list_course_materials("not-an-id")
+
+
+@pytest.mark.anyio
+async def test_course_and_material_base_cache_avoids_redundant_requests(make_client):
+    calls = []
+
+    def handler(r):
+        calls.append((r.url.path, r.url.params.get("dataId", ""), r.url.params.get("pages", "")))
+        if "backclazzdata" in r.url.path:
+            return courses_response()
+        if "downloadData" in r.url.path:
+            return httpx.Response(200, content=b"pptx-data")
+        data_id = r.url.params.get("dataId", "0")
+        page = int(r.url.params.get("pages", "1"))
+        if data_id == "0" and page == 1:
+            return httpx.Response(200, text=listing(folder_row(), "0", 1, 2))
+        if data_id == "0" and page == 2:
+            return httpx.Response(200, text=listing(file_row("22", "二.pptx"), "0", 2, 2))
+        return httpx.Response(200, text=listing(file_row("23", "三.pptx"), "10", 1, 1))
+
+    client = make_client(handler)
+    r1 = await client.list_course_materials("1", "2")
+    assert len(r1["folders"]) == 1
+    calls.clear()
+
+    await client.list_course_materials("1", "2", page=2)
+    r3 = await client.list_course_materials("1", "2", folder_id="10", folder_enc="folder-enc")
+    assert calls == [
+        ("/mooc2-ans/coursedata/stu-datalist", "0", "2"),
+        ("/mooc2-ans/coursedata/stu-datalist", "10", "1"),
+    ]
+    found = await client.find_course_materials("1", "2", keyword="三.pptx", include_urls=True)
+    assert "url" in found["files"][0]
+    rid = found["files"][0]["resource_id"]
+    dl = await client.download(rid, preserve_structure=True)
+    assert "电路/参考课件" in dl["path"].replace("\\", "/")
+    assert r3["course_name"] == "电路"

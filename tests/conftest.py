@@ -1,10 +1,16 @@
 import json
 
+import anyio
 import httpx
 import pytest
 
-from chaoxing_files.client import ChaoxingClient
-from chaoxing_files.config import Settings
+from chaoxing_mcp.client import ChaoxingClient
+from chaoxing_mcp.config import Settings
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
 
 
 @pytest.fixture
@@ -22,7 +28,7 @@ def make_client(tmp_path):
             ]
         )
     )
-    clients = []
+    clients: list[ChaoxingClient] = []
 
     def factory(handler, limit=1024):
         client = ChaoxingClient(
@@ -38,5 +44,10 @@ def make_client(tmp_path):
         return client
 
     yield factory
-    for client in clients:
-        client.close()
+
+    async def _close_all() -> None:
+        for client in clients:
+            await client.aclose()
+
+    if clients:
+        anyio.run(_close_all)

@@ -4,7 +4,7 @@ from .client import ChaoxingClient
 from .config import Settings
 from .errors import ChaoxingAuthError, ChaoxingError
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 __all__ = [
     "ChaoxingAuthError",

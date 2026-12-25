@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chaoxing_mcp"
-version = "0.5.1"
+version = "0.5.2"
 description = "Read-only Chaoxing MCP server for course files, chapters, quizzes, assignments, exams, notices, and deadlines"
 readme = "README.md"
-license = "LicenseRef-MITNC-1.0"
+license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE"]
 authors = [
     { name = "Daoqingfeng Cai", email = "cdqf486@nuaa.edu.cn" },
